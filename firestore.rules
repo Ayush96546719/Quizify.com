@@ -1,0 +1,104 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return signedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return signedIn() && request.auth.token.role == 'admin';
+    }
+
+    function validRole(role) {
+      return role in ['student', 'creator', 'admin'];
+    }
+
+    match /users/{userId} {
+      allow read: if isOwner(userId) || isAdmin();
+      allow create: if isOwner(userId)
+        && request.resource.data.uid == userId
+        && request.resource.data.email is string
+        && request.resource.data.name is string
+        && validRole(request.resource.data.role)
+        && request.resource.data.role != 'admin';
+      allow update: if isOwner(userId)
+        && request.resource.data.uid == resource.data.uid
+        && request.resource.data.role == resource.data.role;
+      allow delete: if isAdmin();
+    }
+
+    match /quizzes/{quizId} {
+      allow read: if resource.data.isPublic == true
+        || isOwner(resource.data.creatorId)
+        || isAdmin()
+        || (signedIn() && resource.data.accessType == 'personal');
+      allow create: if signedIn()
+        && request.resource.data.creatorId == request.auth.uid
+        && request.resource.data.title is string
+        && request.resource.data.questions is list
+        && request.resource.data.questions.size() > 0
+        && request.resource.data.questions.size() <= 100;
+      allow update: if isOwner(resource.data.creatorId) || isAdmin()
+        || (
+          signedIn()
+          && request.resource.data.diff(resource.data).changedKeys().hasOnly(['attempts', 'averageScore', 'averageAccuracy', 'updatedAt'])
+        );
+      allow delete: if isOwner(resource.data.creatorId) || isAdmin();
+    }
+
+    match /quizAttempts/{attemptId} {
+      allow read: if isOwner(resource.data.userId) || isAdmin();
+      allow create: if signedIn()
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.quizId is string
+        && request.resource.data.answers is list
+        && request.resource.data.score is number
+        && request.resource.data.accuracy is number;
+      allow update, delete: if false;
+    }
+
+    match /leaderboardEntries/{entryId} {
+      allow read: if true;
+      allow create, update: if signedIn() && request.resource.data.userId == request.auth.uid;
+      allow delete: if isAdmin();
+    }
+
+    match /leaderboards/{entryId} {
+      allow read: if true;
+      allow create, update: if signedIn() && request.resource.data.userId == request.auth.uid;
+      allow delete: if isAdmin();
+    }
+
+    match /communities/{communityId} {
+      allow read: if resource.data.isPublic == true || isAdmin();
+      allow create: if signedIn()
+        && request.resource.data.creatorId == request.auth.uid
+        && request.resource.data.name is string
+        && request.resource.data.subject is string;
+      allow update: if isAdmin()
+        || request.auth.uid == resource.data.creatorId
+        || (
+          signedIn()
+          && request.resource.data.diff(resource.data).changedKeys().hasOnly(['memberCount', 'updatedAt'])
+        );
+      allow delete: if isAdmin() || request.auth.uid == resource.data.creatorId;
+    }
+
+    match /communityMembers/{membershipId} {
+      allow read: if signedIn();
+      allow create: if signedIn() && request.resource.data.userId == request.auth.uid;
+      allow update, delete: if isAdmin();
+    }
+
+    match /notifications/{notificationId} {
+      allow read, update: if signedIn() && resource.data.userId == request.auth.uid;
+      allow create: if isAdmin();
+      allow delete: if signedIn() && resource.data.userId == request.auth.uid;
+    }
+  }
+}
